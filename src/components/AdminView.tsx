@@ -73,6 +73,10 @@ interface AdminViewProps {
   /** Called when the correct PIN has been entered. */
   onAuthenticated?: () => void;
   onSwitchTerm?: (termId: string) => Promise<void>;
+  /** True when the database has no terms at all: only "create first term" is shown. */
+  noTerms?: boolean;
+  /** Called after the last remaining term was deleted. */
+  onAllTermsDeleted?: () => void;
   onSwitchToParentView?: () => void;
   showChangePinModalExternal?: boolean;
   onCloseChangePinModal?: () => void;
@@ -90,6 +94,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onReloadWishes,
   onAuthenticated,
   onSwitchTerm,
+  noTerms = false,
+  onAllTermsDeleted,
   onSwitchToParentView,
   showChangePinModalExternal = false,
   onCloseChangePinModal,
@@ -279,7 +285,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         if (terms) setTermsList(terms);
       })
       .catch(err => console.error('Failed to fetch terms list:', err));
-  }, [config.id]);
+  }, [config.id, noTerms]);
 
   // Reset new term defaults based on current date whenever modal opens
   const openNewTermModal = () => {
@@ -287,7 +293,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setNewTermNameInput(guessed.termName);
     setNewTermStartInput(guessed.startDate);
     setNewTermEndInput(guessed.endDate);
-    setSelectedCopyTermId(config.id);
+    // With no terms there is nothing to copy from (config is only a placeholder then)
+    setSelectedCopyTermId(noTerms ? 'none' : config.id);
     setShowNewTermModal(true);
   };
 
@@ -626,7 +633,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     const autoId = `${baseSlug || 'term'}_${Date.now().toString(36).slice(-4)}`;
 
     let sourceConfig: CoopConfig | undefined = undefined;
-    if (selectedCopyTermId !== 'none') {
+    if (selectedCopyTermId !== 'none' && !noTerms) {
       if (selectedCopyTermId === config.id) {
         sourceConfig = config;
       } else {
@@ -655,13 +662,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   const handleDeleteCurrentTerm = async () => {
-    if (termsList.length <= 1) return;
     setIsDeletingTerm(true);
     try {
       const remainingTerms = await deleteTerm(config.id);
+      setTermsList(remainingTerms);
       setShowDeleteTermModal(false);
-      if (remainingTerms.length > 0 && onSwitchTerm) {
-        await onSwitchTerm(remainingTerms[0].id);
+      if (remainingTerms.length > 0) {
+        if (onSwitchTerm) await onSwitchTerm(remainingTerms[0].id);
+      } else if (onAllTermsDeleted) {
+        onAllTermsDeleted();
       }
       flashSuccess(t.admin.termDeletedSuccess);
     } finally {
@@ -790,6 +799,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-8 space-y-6 sm:space-y-8 w-full max-w-full">
+      {noTerms ? (
+        <div className="max-w-md mx-auto py-8 sm:py-12">
+          <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-6 sm:p-8 shadow-xs text-center space-y-4">
+            <div className="w-12 h-12 bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 rounded-2xl flex items-center justify-center mx-auto">
+              <FolderPlus className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="text-lg sm:text-xl font-bold text-stone-900 dark:text-stone-100">{t.admin.noTermsTitle}</h2>
+              <p className="text-sm text-stone-600 dark:text-stone-400 mt-1">{t.admin.noTermsDesc}</p>
+            </div>
+            <button
+              type="button"
+              onClick={openNewTermModal}
+              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              {t.admin.createFirstTerm}
+            </button>
+          </div>
+        </div>
+      ) : (<>
       {/* Admin Subheader with Term Switcher, Term Status Pill & Step Navigation */}
       <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-4 sm:p-6 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-stone-200 dark:border-stone-800">
@@ -869,7 +899,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             )}
 
             {/* 3. Delete term button in overview bar (last of copy-save-delete) */}
-            {termsList.length > 1 && (
+            {(
               <button
                 type="button"
                 onClick={() => setShowDeleteTermModal(true)}
@@ -1990,6 +2020,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         </div>
       )}
+
+      </>)}
 
       {/* MODAL: Change Global Admin PIN */}
       {showChangePinModal && (

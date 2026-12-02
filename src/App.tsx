@@ -47,9 +47,9 @@ function AppContent() {
   const [lang, setLang] = useState<Language>(getInitialLanguage);
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme);
   const [loading, setLoading] = useState<boolean>(true);
-  // 'ok' | 'error' (load failed) | 'notFound' (unknown/deleted term). While not 'ok',
-  // no admin or parent view is rendered, so nothing can be saved over real data.
-  const [loadState, setLoadState] = useState<'ok' | 'error' | 'notFound'>('ok');
+  // 'ok' | 'error' (load failed) | 'notFound' (unknown/deleted term) | 'empty' (no terms at all).
+  // While not 'ok', no term is shown, so nothing can be saved over real data.
+  const [loadState, setLoadState] = useState<'ok' | 'error' | 'notFound' | 'empty'>('ok');
   const [currentTermId, setCurrentTermId] = useState<string>('main');
   const [showChangePinModal, setShowChangePinModal] = useState<boolean>(false);
   const [adminAuthenticated, setAdminAuthenticated] = useState<boolean>(
@@ -141,22 +141,40 @@ function AppContent() {
     if (termParam) {
       loadTermData(termParam);
     } else {
-      fetchTermsIndex(true)
-        .then(terms => {
-          if (terms && terms.length > 0) {
-            const published = terms.find(t => t.status === 'published');
-            const collecting = terms.find(t => t.status === 'collecting');
-            const selected = published?.id || collecting?.id || terms[terms.length - 1].id || 'main';
-            loadTermData(selected);
-          } else {
-            loadTermData('main');
-          }
-        })
-        .catch(() => {
-          loadTermData('main');
-        });
+      loadDefaultTerm();
     }
   }, [searchParams.get('term')]);
+
+  /** Opens the most relevant term, or shows the empty state when there are no terms at all. */
+  const loadDefaultTerm = async () => {
+    setLoading(true);
+    let terms;
+    try {
+      terms = await fetchTermsIndex(true);
+    } catch (err) {
+      console.error('Failed to load terms:', err);
+      setCurrentTermId('');
+      setLoadState('error');
+      setLoading(false);
+      return;
+    }
+    if (!terms || terms.length === 0) {
+      setCurrentTermId('');
+      setLoadState('empty');
+      setLoading(false);
+      return;
+    }
+    const published = terms.find(t => t.status === 'published');
+    const collecting = terms.find(t => t.status === 'collecting');
+    await loadTermData(published?.id || collecting?.id || terms[terms.length - 1].id);
+  };
+
+  /** Called after the last term was deleted. */
+  const handleAllTermsDeleted = () => {
+    setCurrentTermId('');
+    setLoadState('empty');
+    if (searchParams.get('term')) navigate('/admin', { replace: true });
+  };
 
   const handleSwitchTerm = async (termId: string) => {
     if (searchParams.get('term') === termId) {
@@ -229,8 +247,16 @@ function AppContent() {
     );
   }
 
+  // No terms at all: parents see a short notice, the admin gets AdminView's "create first term" screen
   const statusScreen =
-    loadState === 'ok' ? null : (
+    loadState === 'ok' || (loadState === 'empty' && isAdmin) ? null : loadState === 'empty' ? (
+      <div className="max-w-md mx-auto px-4 py-12 sm:py-16">
+        <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-6 sm:p-8 shadow-xs text-center space-y-3">
+          <h2 className="text-lg sm:text-xl font-bold text-stone-900 dark:text-stone-100">{t.app.noTermsTitle}</h2>
+          <p className="text-sm text-stone-600 dark:text-stone-400">{t.app.noTermsDesc}</p>
+        </div>
+      </div>
+    ) : (
       <div className="max-w-md mx-auto px-4 py-12 sm:py-16">
         <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-6 sm:p-8 shadow-xs text-center space-y-4">
           <h2 className="text-lg sm:text-xl font-bold text-stone-900 dark:text-stone-100">
@@ -243,7 +269,8 @@ function AppContent() {
             type="button"
             onClick={() => {
               if (loadState === 'error') {
-                loadTermData(currentTermId);
+                if (currentTermId) loadTermData(currentTermId);
+                else loadDefaultTerm();
               } else {
                 navigate(isAdmin ? '/admin' : '/', { replace: true });
               }
@@ -267,7 +294,7 @@ function AppContent() {
         isAdmin={isAdmin}
         onToggleAdmin={handleToggleAdmin}
         status={config.status}
-        termName={config.termName}
+        termName={loadState === 'ok' ? config.termName : ''}
         onOpenChangePin={() => setShowChangePinModal(true)}
         onOpenNewTerm={() => setShowNewTermModal(true)}
         isAdminAuthenticated={adminAuthenticated}
@@ -293,6 +320,8 @@ function AppContent() {
                 onReloadWishes={handleReloadWishes}
                 onAuthenticated={() => setAdminAuthenticated(true)}
                 onSwitchTerm={handleSwitchTerm}
+                noTerms={loadState === 'empty'}
+                onAllTermsDeleted={handleAllTermsDeleted}
                 onSwitchToParentView={() => handleToggleAdmin(false)}
                 showChangePinModalExternal={showChangePinModal}
                 onCloseChangePinModal={() => setShowChangePinModal(false)}
@@ -315,6 +344,8 @@ function AppContent() {
                   onReloadWishes={handleReloadWishes}
                   onAuthenticated={() => setAdminAuthenticated(true)}
                   onSwitchTerm={handleSwitchTerm}
+                  noTerms={loadState === 'empty'}
+                  onAllTermsDeleted={handleAllTermsDeleted}
                   onSwitchToParentView={() => handleToggleAdmin(false)}
                   showChangePinModalExternal={showChangePinModal}
                   onCloseChangePinModal={() => setShowChangePinModal(false)}

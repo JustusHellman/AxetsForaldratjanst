@@ -141,39 +141,18 @@ export async function fetchTermsIndex(forceRefresh = false): Promise<TermSummary
     return _cachedTermsIndex;
   }
 
-  const path = 'coop/_index';
   try {
     const snap = await getDoc(doc(db, 'coop', '_index'));
     if (snap.exists() && snap.data()?.terms) {
       _cachedTermsIndex = snap.data().terms as TermSummary[];
       return _cachedTermsIndex;
     }
-    const initial: TermSummary[] = [
-      {
-        id: 'main',
-        name: 'Höstterminen 2026',
-        status: 'collecting',
-        startDate: '2026-08-17',
-        endDate: '2026-12-18',
-        updatedAt: new Date().toISOString(),
-      },
-    ];
-    await setDoc(doc(db, 'coop', '_index'), { id: '_index', terms: initial });
-    _cachedTermsIndex = initial;
-    return initial;
+    // No terms yet: that's a valid, empty database (nothing is created automatically)
+    _cachedTermsIndex = [];
+    return [];
   } catch (error) {
-    return (
-      _cachedTermsIndex || [
-        {
-          id: 'main',
-          name: 'Höstterminen 2026',
-          status: 'collecting',
-          startDate: '2026-08-17',
-          endDate: '2026-12-18',
-          updatedAt: new Date().toISOString(),
-        },
-      ]
-    );
+    if (_cachedTermsIndex) return _cachedTermsIndex;
+    throw error;
   }
 }
 
@@ -189,8 +168,7 @@ export async function saveTermsIndex(terms: TermSummary[]): Promise<void> {
 
 /**
  * Loads a term. Returns null when the term doesn't exist (or was deleted), so an old or
- * mistyped link never creates a new term. Only the very first default term ('main') is
- * created automatically, so a brand-new installation still works.
+ * mistyped link never creates a new term. Nothing is ever created automatically.
  */
 export async function fetchCoopConfig(coopId = 'main'): Promise<CoopConfig | null> {
   const path = `coop_configs/${coopId}`;
@@ -200,10 +178,7 @@ export async function fetchCoopConfig(coopId = 'main'): Promise<CoopConfig | nul
       const data = snap.data() as CoopConfig & { deleted?: boolean };
       return data.deleted ? null : (data as CoopConfig);
     }
-    if (coopId !== 'main') return null;
-    const initial = createInitialConfig(coopId);
-    await setDoc(doc(db, 'coop_configs', coopId), initial);
-    return initial;
+    return null;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
