@@ -45,17 +45,52 @@ export function calculateDefaultShiftRatios(shifts: Shift[], shiftTypes: ShiftTy
   return ratios;
 }
 
+/** Total points (hours) of all active shifts. */
+export function totalShiftPoints(shifts: Shift[], shiftTypes: ShiftType[]): number {
+  const typeMap = new Map(shiftTypes.map(t => [t.id, t]));
+  return shifts.filter(s => !s.isCancelled).reduce((sum, s) => sum + (typeMap.get(s.shiftTypeId)?.weight ?? 1.0), 0);
+}
+
+/**
+ * Each family's target in points (hours).
+ *
+ * The term's points plus all deductions are split by pointsMultiplier (normally 1 each), and then
+ * each family's own deduction is subtracted. So deductions are carried by the other families:
+ * 172 h, 8 families, deductions 8 h + 4 h -> (172 + 12) / 8 = 23 h each, minus the deduction
+ * (15 h and 19 h). A family whose deduction is larger than its share gets 0 and doesn't count.
+ * `normal` is the target of a family without deduction.
+ */
+export function calculateFamilyTargets(
+  families: Family[],
+  totalPoints: number
+): { targets: Record<string, number>; normal: number } {
+  const ded = (f: Family) => Math.max(0, Number(f.hoursDeduction) || 0);
+  const mult = (f: Family) => Math.max(0, f.pointsMultiplier ?? 1.0);
+  let active = families.filter(f => mult(f) > 0);
+  let per = 0;
+  for (let guard = 0; guard <= families.length; guard++) {
+    const M = active.reduce((a, f) => a + mult(f), 0);
+    const D = active.reduce((a, f) => a + ded(f), 0);
+    per = M > 0 ? (totalPoints + D) / M : 0;
+    const next = active.filter(f => mult(f) * per - ded(f) > 1e-9);
+    if (next.length === active.length) break;
+    active = next;
+  }
+  const activeIds = new Set(active.map(f => f.id));
+  const targets: Record<string, number> = {};
+  families.forEach(f => {
+    targets[f.id] = activeIds.has(f.id) ? mult(f) * per - ded(f) : 0;
+  });
+  return { targets, normal: per };
+}
+
 export function calculateSemesterTargetPoints(
   shifts: Shift[],
   shiftTypes: ShiftType[],
   families: Family[]
 ): number {
   if (families.length === 0) return 0;
-  const typeMap = new Map(shiftTypes.map(t => [t.id, t]));
-  const activeShifts = shifts.filter(s => !s.isCancelled);
-  const totalPoints = activeShifts.reduce((sum, s) => sum + (typeMap.get(s.shiftTypeId)?.weight ?? 1.0), 0);
-  const totalMultiplier = families.reduce((sum, f) => sum + (f.pointsMultiplier ?? 1.0), 0);
-  return totalMultiplier > 0 ? totalPoints / totalMultiplier : 0;
+  return calculateFamilyTargets(families, totalShiftPoints(shifts, shiftTypes)).normal;
 }
 
 
@@ -274,8 +309,8 @@ export interface OptimizeOptions {
  * Builds a schedule in three layers of priority:
  *   1. Hard rules: never two overlapping shifts for one family, never a blocked date/shift
  *      (unless every family is blocked, which is then reported as a conflict).
- *   2. Points: every family gets points in proportion to its pointsMultiplier, as evenly as
- *      the shift weights allow.
+ *   2. Points: every family gets its target (see calculateFamilyTargets: equal shares minus
+ *      any hour deductions) as closely as the shift weights allow.
  *   3. Wishes: maximise the satisfaction of the worst-off family first, then the average.
  *
  * Each restart = a randomised greedy construction followed by a focused local search
@@ -283,6 +318,36 @@ export interface OptimizeOptions {
  * restart is kept. Restarts continue until the time budget is used.
  */
 export function optimizeSchedule(
+  shifts: Shift[],
+  families: Family[],
+  shiftTypes: ShiftType[],
+  wishes: Record<string, FamilyWish>,
+  startDateStr: string,
+  endDateStr: string,
+  options: OptimizeOptions = {}
+): { assignments: { shiftId: string; familyId: string }[]; metrics: FairnessMetrics } {
+  // Families whose deduction covers their whole share get no shifts at all
+  const { targets } = calculateFamilyTargets(families, totalShiftPoints(shifts, shiftTypes));
+  const working = families.filter(f => targets[f.id] > 1e-9);
+  const resting = families.filter(f => targets[f.id] <= 1e-9);
+  const result = optimizeCore(shifts, working, shiftTypes, wishes, startDateStr, endDateStr, options);
+  resting.forEach(f => {
+    result.metrics.familyEvaluations[f.id] = {
+      familyId: f.id,
+      familyName: f.name,
+      totalShifts: 0,
+      totalPoints: 0,
+      satisfactionScore: 100,
+      typeSatisfaction: 100,
+      spacingSatisfaction: 100,
+      blockedConflict: false,
+      shiftsByType: Object.fromEntries(shiftTypes.map(t => [t.id, 0])),
+    };
+  });
+  return result;
+}
+
+function optimizeCore(
   shifts: Shift[],
   families: Family[],
   shiftTypes: ShiftType[],
@@ -374,8 +439,8 @@ export function optimizeSchedule(
     return activeShifts.map(s => bd.has(s.date) || bs.has(s.id));
   });
   const totalPoints = sWeight.reduce((a, b) => a + b, 0);
-  const totalMultiplier = families.reduce((sum, f) => sum + (f.pointsMultiplier ?? 1.0), 0);
-  const fTarget = families.map(f => Math.max(1e-6, totalMultiplier > 0 ? (totalPoints * (f.pointsMultiplier ?? 1.0)) / totalMultiplier : 0));
+  const familyTargets = calculateFamilyTargets(families, totalPoints).targets;
+  const fTarget = families.map(f => Math.max(1e-6, familyTargets[f.id]));
   const meanTarget = totalPoints / F;
   const eligibleCount = activeShifts.map((_, i) => families.reduce((c, _f, f) => c + (blocked[f][i] ? 0 : 1), 0));
 
@@ -512,19 +577,19 @@ export function optimizeSchedule(
     const maxWeight = Math.max(...sWeight);
     for (let guard = 0; guard < S * 2; guard++) {
       let poor = 0;
-      for (let f = 1; f < F; f++) if (pts[f] / fTarget[f] < pts[poor] / fTarget[poor]) poor = f;
-      const poorRatioAfter = (w: number) => (pts[poor] + w) / fTarget[poor];
+      for (let f = 1; f < F; f++) if (pts[f] - fTarget[f] < pts[poor] - fTarget[poor]) poor = f;
+      const poorRatioAfter = (w: number) => pts[poor] + w - fTarget[poor];
       let bestMove: { i: number; from: number; blockedHit: boolean; cost: number } | null = null;
       for (let f = 0; f < F; f++) {
         if (f === poor) continue;
         for (const i of lists[f]) {
           const w = sWeight[i];
           // Only moves that strictly narrow the gap (never overshoot the donor)
-          if (!((pts[f] - w) / fTarget[f] >= pts[poor] / fTarget[poor] - 1e-9 && poorRatioAfter(w) < pts[f] / fTarget[f] - 1e-9)) continue;
+          if (!(pts[f] - w - fTarget[f] >= pts[poor] - fTarget[poor] - 1e-9 && poorRatioAfter(w) < pts[f] - fTarget[f] - 1e-9)) continue;
           if (overlapsFamily(i, lists[poor])) continue;
           const blockedHit = blocked[poor][i];
           // Prefer: not blocked > take from the richest > smallest loss in satisfaction
-          const cost = (blockedHit ? 1e6 : 0) - (pts[f] / fTarget[f]) * 1000 + (satOf(f, lists[f]) - satOf(f, lists[f].filter(x => x !== i)));
+          const cost = (blockedHit ? 1e6 : 0) - (pts[f] - fTarget[f]) * 1000 + (satOf(f, lists[f]) - satOf(f, lists[f].filter(x => x !== i)));
           if (!bestMove || cost < bestMove.cost) bestMove = { i, from: f, blockedHit, cost };
         }
       }
@@ -597,20 +662,22 @@ export function optimizeSchedule(
       if (blocked[assign[i]][i]) conflicts++;
       for (const j of overlapsWith[i]) if (j > i && assign[j] === assign[i]) overlaps++;
     }
+    // Points are judged in absolute hours relative to each family's target (with equal targets
+    // this is simply max points - min points)
     let minR = Infinity;
     let maxR = -Infinity;
     for (let f = 0; f < F; f++) {
-      const r = pts[f] / fTarget[f];
+      const r = pts[f] - fTarget[f];
       minR = Math.min(minR, r);
       maxR = Math.max(maxR, r);
     }
-    const pointSpread = Math.round((maxR - minR) * meanTarget * 100) / 100;
+    const pointSpread = Math.round((maxR - minR) * 100) / 100;
     const minSat = Math.min(...sat);
     const sumSat = sat.reduce((x, y) => x + y, 0);
     const avgSat = sumSat / F;
     // Families who got more than their share should preferably be the happier ones
     let compensation = 0;
-    for (let f = 0; f < F; f++) compensation += (pts[f] / fTarget[f] > minR + 1e-9 ? 1 : -1) * (sat[f] - avgSat);
+    for (let f = 0; f < F; f++) compensation += (pts[f] - fTarget[f] > minR + 1e-9 ? 1 : -1) * (sat[f] - avgSat);
     // Priority: no overlaps > points within one shift > fewest blocked-date conflicts > ...
     const pointExcess = Math.max(0, Math.round((pointSpread - maxWeight) * 100) / 100);
     const key = [overlaps, pointExcess, conflicts, pointSpread, -minSat, -sumSat, -Math.round(compensation)];

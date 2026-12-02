@@ -37,8 +37,10 @@ import {
 } from '../dbService';
 import {
   calculateDefaultShiftRatios,
+  calculateFamilyTargets,
   calculateSemesterTargetPoints,
   generateShiftsFromTemplate,
+  totalShiftPoints,
   parseLocalDate,
 } from '../scheduler';
 import { runOptimizer } from '../runOptimizer';
@@ -176,6 +178,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [bulkFamiliesText, setBulkFamiliesText] = useState('');
   const [showBulkModal, setShowBulkModal] = useState(false);
   const [newFamilyName, setNewFamilyName] = useState('');
+  // Raw text of the deduction inputs, so a field can be empty while typing (empty = 0 h)
+  const [deductionInputs, setDeductionInputs] = useState<Record<string, string>>({});
+  /** Hours like 21.5 -> "21,5" (Swedish) and 22 -> "22". */
+  const fmtH = (x: number) => (Math.round(x * 10) / 10).toLocaleString(lang === 'sv' ? 'sv-SE' : 'en-GB');
 
   // Individual shift edit modal
   const [selectedShiftForEdit, setSelectedShiftForEdit] = useState<Shift | null>(null);
@@ -434,7 +440,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const handleAddShiftType = () => {
     if (!newTypeName.trim()) return;
     const id = `type-${Date.now()}`;
-    const weightVal = parseFloat(newTypeWeight) || 1.0;
+    // A shift counts as its length in hours (rounded to half hours); can be changed afterwards
+    const toMin = (hm: string) => {
+      const [h, m] = (hm || '0:0').split(':').map(Number);
+      return (h || 0) * 60 + (m || 0);
+    };
+    let minutes = toMin(newTypeEnd) - toMin(newTypeStart);
+    if (minutes <= 0) minutes += 24 * 60;
+    const weightVal = Math.max(0.5, Math.round((minutes / 60) * 2) / 2) || parseFloat(newTypeWeight) || 1.0;
     const newType: ShiftType = {
       id,
       name: newTypeName.trim(),
@@ -516,6 +529,34 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setFamilies(updated);
     setBulkFamiliesText('');
     setShowBulkModal(false);
+  };
+
+  /** Opens (adds) or updates a family's deduction. Fields are never set to undefined (Firestore rejects that). */
+  const updateFamilyDeduction = (familyId: string, patch: { hoursDeduction?: number; deductionLabel?: string }) => {
+    setFamilies(prev => prev.map(f => (f.id === familyId ? { ...f, hoursDeduction: f.hoursDeduction ?? 0, deductionLabel: f.deductionLabel ?? '', ...patch } : f)));
+  };
+
+  const removeFamilyDeduction = (familyId: string) => {
+    setFamilies(prev =>
+      prev.map(f => {
+        if (f.id !== familyId) return f;
+        const { hoursDeduction: _h, deductionLabel: _l, ...rest } = f;
+        return rest;
+      })
+    );
+    setDeductionInputs(prev => {
+      const next = { ...prev };
+      delete next[familyId];
+      return next;
+    });
+  };
+
+  const handleDeductionInput = (familyId: string, raw: string) => {
+    // Only digits and one decimal separator; empty is allowed (counts as 0)
+    const cleaned = raw.replace(/[^0-9.,]/g, '');
+    setDeductionInputs(prev => ({ ...prev, [familyId]: cleaned }));
+    const parsed = parseFloat(cleaned.replace(',', '.'));
+    updateFamilyDeduction(familyId, { hoursDeduction: isNaN(parsed) ? 0 : Math.max(0, parsed) });
   };
 
   const handleRemoveFamily = (familyId: string) => {
@@ -685,10 +726,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   const handleCopyShareLink = () => {
-    navigator.clipboard.writeText(getParentShareUrl()).then(() => {
-      setShareLinkCopied(true);
-      setTimeout(() => setShareLinkCopied(false), 2500);
-    });
+    // If copying is refused, the link is still shown in the share window to copy by hand
+    navigator.clipboard
+      ?.writeText(getParentShareUrl())
+      .then(() => {
+        setShareLinkCopied(true);
+        setTimeout(() => setShareLinkCopied(false), 2500);
+      })
+      .catch(() => setShowShareModal(true));
   };
 
   const handleStartCollectingAndShare = async () => {
@@ -1538,40 +1583,121 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <p className="font-semibold">Inga familjer tillagda ännu. Lägg till familjerna ovan!</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {families.map(fam => {
-                const hasSubmitted = Boolean(wishes[fam.id]);
-                return (
-                  <div
-                    key={fam.id}
-                    className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-800 flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <span className="font-bold text-stone-900 dark:text-stone-100 text-xs sm:text-sm truncate block">
-                        {fam.name}
-                      </span>
-                      <span className="text-[11px] text-stone-500 dark:text-stone-400 flex items-center gap-1 mt-0.5">
-                        {hasSubmitted ? (
-                          <span className="text-emerald-600 dark:text-emerald-400 font-bold">
-                            {t.admin.wishSubmittedBadge}
-                          </span>
-                        ) : (
-                          <span>{t.admin.waitingFor}</span>
-                        )}
-                      </span>
-                    </div>
+            (() => {
+              const termHours = totalShiftPoints(shifts, shiftTypes);
+              const { targets, normal } = calculateFamilyTargets(families, termHours);
+              const totalDeduction = families.reduce((a, f) => a + Math.max(0, Number(f.hoursDeduction) || 0), 0);
+              const equalShare = families.length > 0 ? termHours / families.length : 0;
+              return (
+                <div className="space-y-3">
+                  <p className="text-xs text-stone-600 dark:text-stone-400 flex items-start gap-2">
+                    <HelpCircle className="w-4 h-4 text-stone-400 shrink-0 mt-px" />
+                    <span>{t.admin.deductionHelp}</span>
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {families.map(fam => {
+                      const hasSubmitted = Boolean(wishes[fam.id]);
+                      const hasDeduction = fam.hoursDeduction !== undefined || fam.deductionLabel !== undefined;
+                      const target = targets[fam.id] ?? 0;
+                      const reduced = (Number(fam.hoursDeduction) || 0) > 0;
+                      const inputValue =
+                        deductionInputs[fam.id] ?? (fam.hoursDeduction ? fmtH(fam.hoursDeduction).replace(/\s/g, '') : '');
+                      return (
+                        <div
+                          key={fam.id}
+                          className="p-3.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-800 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="font-bold text-stone-900 dark:text-stone-100 text-xs sm:text-sm truncate block">
+                                {fam.name}
+                              </span>
+                              <span className="text-[11px] text-stone-500 dark:text-stone-400 flex items-center gap-1 mt-0.5">
+                                {hasSubmitted ? (
+                                  <span className="text-emerald-600 dark:text-emerald-400 font-bold">{t.admin.wishSubmittedBadge}</span>
+                                ) : (
+                                  <span>{t.admin.waitingFor}</span>
+                                )}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {termHours > 0 && (
+                                <span
+                                  className={`text-xs sm:text-sm font-extrabold whitespace-nowrap ${
+                                    reduced ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'
+                                  }`}
+                                  title={t.admin.expectedHours}
+                                >
+                                  {fmtH(target)} {t.admin.points}
+                                </span>
+                              )}
+                              <button
+                                onClick={() => handleRemoveFamily(fam.id)}
+                                className="p-1.5 text-stone-400 hover:text-rose-600 rounded-lg transition-colors cursor-pointer"
+                                title={t.common.delete}
+                              >
+                                <UserMinus className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
 
-                    <button
-                      onClick={() => handleRemoveFamily(fam.id)}
-                      className="p-1.5 text-stone-400 hover:text-rose-600 rounded-lg transition-colors cursor-pointer shrink-0"
-                      title={t.common.delete}
-                    >
-                      <UserMinus className="w-4 h-4" />
-                    </button>
+                          {hasDeduction ? (
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={fam.deductionLabel ?? ''}
+                                onChange={e => updateFamilyDeduction(fam.id, { deductionLabel: e.target.value })}
+                                placeholder={t.admin.deductionLabelPlaceholder}
+                                aria-label={t.admin.deductionLabelPlaceholder}
+                                className="min-w-0 flex-1 px-2 py-1.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg text-xs font-semibold text-amber-900 dark:text-amber-200 placeholder:text-amber-700/50"
+                              />
+                              <span className="text-xs text-stone-500 dark:text-stone-400 font-bold">−</span>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                value={inputValue}
+                                onChange={e => handleDeductionInput(fam.id, e.target.value)}
+                                placeholder="0"
+                                aria-label={t.admin.deductionHoursLabel}
+                                className="w-14 px-2 py-1.5 bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg text-xs font-bold text-center text-stone-900 dark:text-stone-100"
+                              />
+                              <span className="text-xs text-stone-500 dark:text-stone-400">{t.admin.points}</span>
+                              <button
+                                type="button"
+                                onClick={() => removeFamilyDeduction(fam.id)}
+                                className="p-1 text-stone-400 hover:text-rose-600 rounded-md cursor-pointer"
+                                title={t.admin.deductionRemove}
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => updateFamilyDeduction(fam.id, {})}
+                              className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 border border-dashed border-emerald-300 dark:border-emerald-800 rounded-lg px-2 py-1 bg-white dark:bg-stone-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
+                            >
+                              {t.admin.deductionAdd}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                );
-              })}
-            </div>
+
+                  {totalDeduction > 0 && termHours > 0 && (
+                    <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs sm:text-sm text-emerald-900 dark:text-emerald-200">
+                      {t.admin.deductionSummary
+                        .replace('{total}', fmtH(termHours))
+                        .replace('{deductions}', fmtH(totalDeduction))
+                        .replace('{extra}', fmtH(normal - equalShare))
+                        .replace('{normal}', fmtH(normal))
+                        .replace('{equal}', fmtH(equalShare))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()
           )}
 
           {/* Step 5 Footer - If 'setup', primary action is "Spara och dela länk" without duplicate copy button */}
@@ -1663,7 +1789,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <ul className="list-disc pl-5 space-y-1 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
                   {warnings.map((w, i) => (
                     <li key={i}>
-                      {w.kind === 'familyTooBlocked'
+                      {w.kind === 'deductionCoversShare'
+                        ? t.admin.warningDeduction
+                            .replace('{family}', w.familyName)
+                            .replace('{deduction}', fmtH(w.deduction))
+                            .replace('{share}', fmtH(w.share))
+                        : w.kind === 'familyTooBlocked'
                         ? t.admin.warningTooBlocked
                             .replace('{family}', w.familyName)
                             .replace('{available}', String(w.availablePoints))
@@ -1692,8 +1823,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <div className="p-3.5 bg-stone-50 dark:bg-stone-800 rounded-xl border border-stone-200 dark:border-stone-700">
               <span className="text-xs text-stone-500 dark:text-stone-400 block">{t.admin.targetPointsPerFamily}</span>
               <span className="text-lg sm:text-xl font-bold text-stone-900 dark:text-stone-100">
-                {calculateSemesterTargetPoints(shifts, shiftTypes, families).toFixed(1)} {t.admin.points}
+                {fmtH(calculateSemesterTargetPoints(shifts, shiftTypes, families))} {t.admin.points}
               </span>
+              {families.some(f => (Number(f.hoursDeduction) || 0) > 0) && (
+                <span className="text-[11px] text-stone-500 dark:text-stone-400 block">{t.admin.withoutDeduction}</span>
+              )}
             </div>
 
             {/* Fairness Index: Larger display utilizing the full box */}
@@ -1769,7 +1903,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             {fam.name}
                           </td>
                           <td className="px-3.5 py-2.5 font-extrabold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
-                            {totalPts.toFixed(1)} {t.admin.points}
+                            {fmtH(totalPts)} {t.admin.points}
+                            {(Number(fam.hoursDeduction) || 0) > 0 && (
+                              <span className="block text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                                {fam.deductionLabel ? `${fam.deductionLabel} · ` : ''}−{fmtH(Number(fam.hoursDeduction))} {t.admin.points}
+                              </span>
+                            )}
                           </td>
                           <td className="px-3.5 py-2.5 text-stone-700 dark:text-stone-300 whitespace-nowrap">
                             {shiftCount} {t.admin.shiftsUnit}

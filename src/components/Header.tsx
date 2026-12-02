@@ -46,10 +46,19 @@ export const Header: React.FC<HeaderProps> = ({
     const term = hashParams.get('term') || searchParams.get('term') || currentTermId || '';
     const query = term ? `?term=${encodeURIComponent(term)}` : '';
     const url = `${origin}${pathname}#/${query}`;
-    navigator.clipboard.writeText(url).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    });
+    // Copying can be refused (old browser, no permission): then show the link so it can be copied by hand
+    const showLink = () => window.prompt(t.app.copyLink, url);
+    if (!navigator.clipboard?.writeText) {
+      showLink();
+      return;
+    }
+    navigator.clipboard
+      .writeText(url)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2500);
+      })
+      .catch(showLink);
   };
 
   return (

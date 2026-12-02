@@ -579,7 +579,7 @@ export function exportToExcel(options: ExportScheduleOptions): void {
     lang === 'sv' ? 'Sluttid' : 'End time',
     lang === 'sv' ? 'Passtyp' : 'Shift type',
     lang === 'sv' ? 'Tilldelad familj' : 'Assigned family',
-    lang === 'sv' ? 'Poäng' : 'Points',
+    lang === 'sv' ? 'Timmar' : 'Hours',
     lang === 'sv' ? 'Anteckning' : 'Notes',
   ];
 
@@ -614,7 +614,7 @@ export function exportToExcel(options: ExportScheduleOptions): void {
     { wch: 10 }, // Sluttid
     { wch: 22 }, // Passtyp
     { wch: 25 }, // Tilldelad familj
-    { wch: 8 },  // Poäng
+    { wch: 8 },  // Timmar
     { wch: 25 }, // Anteckning
   ];
 
@@ -716,7 +716,7 @@ export function exportToCsv(options: ExportScheduleOptions): void {
     lang === 'sv' ? 'Sluttid' : 'End time',
     lang === 'sv' ? 'Passtyp' : 'Shift type',
     lang === 'sv' ? 'Tilldelad familj' : 'Assigned family',
-    lang === 'sv' ? 'Poängvärde' : 'Point weight',
+    lang === 'sv' ? 'Räknas som (tim)' : 'Counts as (h)',
     lang === 'sv' ? 'Anteckning' : 'Notes',
   ];
 

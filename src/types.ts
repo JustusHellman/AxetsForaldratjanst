@@ -34,6 +34,10 @@ export interface Family {
   id: string;
   name: string;
   pointsMultiplier?: number; // e.g. 1.0 for normal, 0.5 for half semester, 2.0 for 2 kids etc.
+  /** Hours (points) taken off this family's share, e.g. for a board role. The other families share them. */
+  hoursDeduction?: number;
+  /** Why the family has a deduction, e.g. "Ekonomiansvarig". */
+  deductionLabel?: string;
 }
 
 export type SpacingPreference = 'spread' | 'grouped' | 'neutral';

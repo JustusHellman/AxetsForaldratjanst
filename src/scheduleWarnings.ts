@@ -1,9 +1,10 @@
-import { shiftsOverlap } from './scheduler';
+import { calculateFamilyTargets, shiftsOverlap } from './scheduler';
 import { Family, FamilyWish, Shift, ShiftType } from './types';
 
 export type ScheduleWarning =
   | { kind: 'familyTooBlocked'; familyId: string; familyName: string; availablePoints: number; targetPoints: number }
-  | { kind: 'tooManyOverlapping'; date: string; concurrent: number; families: number };
+  | { kind: 'tooManyOverlapping'; date: string; concurrent: number; families: number }
+  | { kind: 'deductionCoversShare'; familyId: string; familyName: string; deduction: number; share: number };
 
 const round1 = (x: number) => Math.round(x * 10) / 10;
 
@@ -25,15 +26,22 @@ export function findScheduleWarnings(
   const weight = new Map(shiftTypes.map(t => [t.id, t.weight ?? 1]));
   const w = (s: Shift) => weight.get(s.shiftTypeId) ?? 1;
   const totalPoints = active.reduce((sum, s) => sum + w(s), 0);
-  const totalMultiplier = families.reduce((sum, f) => sum + (f.pointsMultiplier ?? 1), 0) || 1;
+  const { targets, normal } = calculateFamilyTargets(families, totalPoints);
   const warnings: ScheduleWarning[] = [];
 
   for (const f of families) {
+    if ((Number(f.hoursDeduction) || 0) > 0 && targets[f.id] <= 1e-9) {
+      warnings.push({ kind: 'deductionCoversShare', familyId: f.id, familyName: f.name, deduction: Number(f.hoursDeduction), share: round1(normal) });
+    }
+  }
+
+  for (const f of families) {
+    if ((targets[f.id] ?? 0) <= 1e-9) continue;
     const wish = wishes[f.id];
     if (!wish) continue;
     const blockedDates = new Set(wish.blockedDates || []);
     const blockedIds = new Set(wish.blockedShiftIds || []);
-    const target = (totalPoints * (f.pointsMultiplier ?? 1)) / totalMultiplier;
+    const target = targets[f.id] ?? 0;
     // One family can't do overlapping shifts, so per day count the best set of non-overlapping ones
     const free = active.filter(s => !blockedDates.has(s.date) && !blockedIds.has(s.id));
     const freeByDate = new Map<string, Shift[]>();

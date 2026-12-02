@@ -261,6 +261,9 @@ export async function createNewTerm(
           id: f.id || `fam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           name: cleanName,
           pointsMultiplier: f.pointsMultiplier || 1.0,
+          // Board roles etc. usually continue, so deductions are copied (easy to change in step 5)
+          ...(f.hoursDeduction !== undefined ? { hoursDeduction: f.hoursDeduction } : {}),
+          ...(f.deductionLabel !== undefined ? { deductionLabel: f.deductionLabel } : {}),
         });
       }
     });

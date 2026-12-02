@@ -63,13 +63,13 @@ Gå till appen och tryck **Admin-inloggning** (eller lägg till `#/admin` i adre
 Tryck **Ny termin**, ge den namn och datum, och välj om passtyper, veckomall och familjer ska kopieras från förra terminen (det sparar mest tid). Gå sedan igenom stegen:
 
 1. **Termin & Datum** – namn, start och slut.
-2. **Passtyper & Viktning** – t.ex. "Städpass (kväll)" och "Barngrupp (dagtid)", med tider, färg och **poäng**. Ett tyngre pass kan vara värt mer, t.ex. 1,5 eller 2 poäng.
+2. **Passtyper & Timmar** – t.ex. "Städpass (kväll)" och "Barngrupp (dagtid)", med tider och färg. Varje pass **räknas som** sin längd i timmar (fylls i automatiskt). Ska ett tyngre pass räknas mer kan du ändra siffran.
 3. **Veckomall** – vilka pass som behövs en vanlig vecka. Tryck sedan **Generera terminens alla pass**.
 
    ![Veckomall](docs/images/admin-veckomall.png)
 
 4. **Terminens alla pass** – kalendern med alla pass. Ta bort pass på röda dagar eller lägg till extra pass.
-5. **Familjer** – lägg till en i taget eller **Klistra in flera familjer** (en per rad).
+5. **Familjer** – lägg till en i taget eller **Klistra in flera familjer** (en per rad). Varje familj visar hur många timmar den får. Har en familj ett uppdrag (t.ex. ekonomiansvarig) trycker du **+ Avdrag**, skriver uppdraget och antal timmar – övriga familjer delar på de timmarna. Exempel: 172 tim, 8 familjer, avdrag 8 och 4 tim → (172 + 12) / 8 = 23 tim var, alltså 15 och 19 tim för familjerna med avdrag. Avdragen följer med när nästa termin kopierar familjerna.
 
 Tryck sedan **Spara och dela länk med föräldrar** och skicka länken, t.ex. i föräldragruppen.
 
@@ -79,7 +79,7 @@ Tryck sedan **Spara och dela länk med föräldrar** och skicka länken, t.ex. i
 
    ![Resultat per familj](docs/images/admin-resultat.png)
 
-   Tabellen visar poäng, passfördelning, nöjdhet och spärrar per familj. Klicka på procentsatsen för att se vad familjen önskade och vad den fick. I kolumnen **Spärrade dagar/pass** ser du hur många spärrar som respekterades och hur stor del av terminen familjen spärrat – orange från 30 %.
+   Tabellen visar timmar (och eventuellt avdrag), passfördelning, nöjdhet och spärrar per familj. Klicka på procentsatsen för att se vad familjen önskade och vad den fick. I kolumnen **Spärrade dagar/pass** ser du hur många spärrar som respekterades och hur stor del av terminen familjen spärrat – orange från 30 %.
 
 7. **Färdigt schema** – granska kalendern och tryck **Publicera schemat för föräldrarna**. Vill du flytta ett enskilt pass först: gå till steg 4, klicka på passet och välj en annan familj.
 
@@ -100,13 +100,13 @@ Behöver du ändra efter publicering, t.ex. när två familjer bytt pass, trycke
 Schemaläggaren följer de här reglerna, i den här ordningen:
 
 1. **Ingen får två pass som krockar i tid.** Två pass samma dag är okej om tiderna inte överlappar.
-2. **Poängen fördelas lika** – alla familjer hamnar inom ett pass från varandra (och i proportion om en familj har en annan poängfaktor).
+2. **Timmarna fördelas lika** – alla familjer hamnar så nära sin andel som passens längd tillåter (minus eventuella avdrag).
 3. **Spärrade dagar och pass respekteras.** Bara om en familj spärrat så mycket att den inte kan nå sin andel får den pass på spärrade dagar – det visas då som en krock och varnas för i förväg.
 4. **Önskemålen uppfylls så långt det går**, med fokus på den familj som har det sämst först, sedan genomsnittet.
 
 Den provar många varianter, behåller den bästa och körs i bakgrunden så att sidan inte fryser.
 
-**Hur bra blir det?** I simuleringar med 200 slumpade terminer (8–24 familjer, 1–3 veckors spärrar per familj och en blandning av önskemål) fick **ca 83 % av familjerna allt de bad om**. Spärrar respekterades i 100 % av fallen och poängen var inom ett pass i 99,5 %. Det som oftast inte går helt är när många familjer vill ha samma passtyp eller alla vill ha sina pass samlat – då blir det kompromisser, men aldrig för samma familj på allt.
+**Hur bra blir det?** I simuleringar med 200 slumpade terminer (8–24 familjer, 1–3 veckors spärrar per familj och en blandning av önskemål) fick **ca 83 % av familjerna allt de bad om**. Spärrar respekterades i 100 % av fallen och timmarna var inom ett pass i 99,5 %. Det som oftast inte går helt är när många familjer vill ha samma passtyp eller alla vill ha sina pass samlat – då blir det kompromisser, men aldrig för samma familj på allt.
 
 ---
 
